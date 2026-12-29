@@ -1,0 +1,38 @@
+// Prisma schema for the Argus research assistant.
+// SQLite keeps the local setup zero-config; swap the provider and adapter for Postgres in production.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../lib/generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+model Conversation {
+  id           String    @id @default(cuid())
+  title        String    @default("New chat")
+  researchMode Boolean   @default(false)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  messages     Message[]
+
+  @@index([updatedAt])
+}
+
+model Message {
+  id             Int          @id @default(autoincrement())
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  /// "user" or "assistant"
+  role           String
+  content        String
+  /// Whether this turn was produced with Research Mode enabled.
+  researchMode   Boolean      @default(false)
+  /// JSON-encoded array of Source objects captured from Tavily during this turn.
+  sources        String?
+  createdAt      DateTime     @default(now())
+
+  @@index([conversationId, id])
+}

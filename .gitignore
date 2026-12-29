@@ -30,8 +30,23 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
-# env files (can opt-in for committing if needed)
-.env*
+# env files (secrets stay local; .env.example is safe to commit)
+.env
+.env.*
+!.env.example
+
+# prisma / sqlite
+/lib/generated
+/prisma/*.db
+/prisma/*.db-journal
+/prisma/*.db-shm
+/prisma/*.db-wal
+*.db
+*.db-journal
+
+# local tooling
+/scripts/out
+.DS_Store
 
 # vercel
 .vercel
