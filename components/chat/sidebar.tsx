@@ -6,10 +6,10 @@ import {
   MessageSquare,
   Pencil,
   Plus,
-  ShieldCheck,
   Trash2,
   X,
 } from "lucide-react";
+import { UserMenu } from "@/components/auth/user-menu";
 import { BrandMark } from "@/components/chat/brand-mark";
 import {
   AlertDialog,
@@ -39,9 +39,14 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { groupConversationsByDate } from "@/lib/client/format";
 import { cn } from "@/lib/utils";
-import { MAX_TITLE_LENGTH, type ConversationSummary } from "@/types/chat";
+import {
+  MAX_TITLE_LENGTH,
+  type ConversationSummary,
+  type UserProfile,
+} from "@/types/chat";
 
 export interface SidebarProps {
+  user: UserProfile;
   conversations: ConversationSummary[];
   loading: boolean;
   activeId: string | null;
@@ -56,6 +61,7 @@ export interface SidebarProps {
 }
 
 export function Sidebar({
+  user,
   conversations,
   loading,
   activeId,
@@ -248,10 +254,9 @@ export function Sidebar({
         )}
       </nav>
 
-      {/* Footer */}
-      <div className="flex items-center gap-2 border-t border-sidebar-border px-4 py-3 text-[11px] leading-tight text-muted-foreground/65">
-        <ShieldCheck className="size-3.5 shrink-0 opacity-80" aria-hidden="true" />
-        <span>Chats are saved locally. Your API keys never reach the browser.</span>
+      {/* User account footer */}
+      <div className="border-t border-sidebar-border px-2.5 py-2.5">
+        <UserMenu user={user} variant="sidebar" />
       </div>
 
       {/* Rename dialog */}

@@ -1,4 +1,5 @@
 import { connection } from "next/server";
+import { requireApiUser } from "@/lib/auth/session";
 import {
   deleteConversation,
   getConversationDetail,
@@ -25,14 +26,17 @@ async function readId(context: RouteContext): Promise<string | null> {
   return parsed.success ? parsed.data : null;
 }
 
-/** Fetch one conversation with its messages. */
+/** Fetch one conversation owned by the signed-in user with its messages. */
 export async function GET(_request: Request, context: RouteContext) {
   await connection();
+  const authResult = await requireApiUser();
+  if (!authResult.ok) return authResult.response;
+
   const id = await readId(context);
   if (!id) return jsonError("NOT_FOUND", NOT_FOUND_MESSAGE);
 
   try {
-    const conversation = await getConversationDetail(id);
+    const conversation = await getConversationDetail(authResult.user.id, id);
     if (!conversation) return jsonError("NOT_FOUND", NOT_FOUND_MESSAGE);
     return jsonOk({ conversation });
   } catch (error) {
@@ -40,8 +44,11 @@ export async function GET(_request: Request, context: RouteContext) {
   }
 }
 
-/** Rename a conversation. */
+/** Rename a conversation owned by the signed-in user. */
 export async function PATCH(request: Request, context: RouteContext) {
+  const authResult = await requireApiUser();
+  if (!authResult.ok) return authResult.response;
+
   const id = await readId(context);
   if (!id) return jsonError("NOT_FOUND", NOT_FOUND_MESSAGE);
 
@@ -52,7 +59,11 @@ export async function PATCH(request: Request, context: RouteContext) {
   if (!parsed.ok) return parsed.response;
 
   try {
-    const conversation = await renameConversation(id, parsed.data.title);
+    const conversation = await renameConversation(
+      authResult.user.id,
+      id,
+      parsed.data.title,
+    );
     if (!conversation) return jsonError("NOT_FOUND", NOT_FOUND_MESSAGE);
     return jsonOk({ conversation });
   } catch (error) {
@@ -60,13 +71,16 @@ export async function PATCH(request: Request, context: RouteContext) {
   }
 }
 
-/** Delete a conversation and all of its messages. */
+/** Delete a conversation owned by the signed-in user and all of its messages. */
 export async function DELETE(_request: Request, context: RouteContext) {
+  const authResult = await requireApiUser();
+  if (!authResult.ok) return authResult.response;
+
   const id = await readId(context);
   if (!id) return jsonError("NOT_FOUND", NOT_FOUND_MESSAGE);
 
   try {
-    const deleted = await deleteConversation(id);
+    const deleted = await deleteConversation(authResult.user.id, id);
     if (!deleted) return jsonError("NOT_FOUND", NOT_FOUND_MESSAGE);
     return jsonOk({ deleted: true, id });
   } catch (error) {

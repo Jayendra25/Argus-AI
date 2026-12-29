@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowDown, Eraser, Menu } from "lucide-react";
+import { UserMenu } from "@/components/auth/user-menu";
 import { Composer } from "@/components/chat/composer";
 import { EmptyState } from "@/components/chat/empty-state";
 import {
@@ -28,8 +29,9 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { useChat } from "@/hooks/use-chat";
+import type { UserProfile } from "@/types/chat";
 
-export function ChatApp() {
+export function ChatApp({ user }: { user: UserProfile }) {
   const chat = useChat();
   const {
     startNewChat,
@@ -189,6 +191,7 @@ export function ChatApp() {
     !chat.standaloneError;
 
   const sidebarProps = {
+    user,
     conversations: chat.conversations,
     loading: chat.conversationsLoading,
     activeId: chat.activeId,
@@ -264,6 +267,8 @@ export function ChatApp() {
                 </TooltipContent>
               </Tooltip>
             )}
+
+            <UserMenu user={user} variant="compact" className="md:hidden" />
           </header>
 
           <div className="relative min-h-0 flex-1">

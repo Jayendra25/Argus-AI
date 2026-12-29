@@ -7,8 +7,6 @@ const globalForPrisma = globalThis as unknown as {
 
 function createPrismaClient(): PrismaClient {
   const connectionString = process.env.DATABASE_URL?.trim();
-  // better-sqlite3 resolves relative "file:./..." URLs against process.cwd(),
-  // which is the project root for `next dev` / `next start`.
   const adapter = new PrismaPg({ connectionString });
   return new PrismaClient({ adapter });
 }

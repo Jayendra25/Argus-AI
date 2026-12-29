@@ -1,3 +1,4 @@
+import { requireApiUser } from "@/lib/auth/session";
 import {
   ConversationNotFoundError,
   NothingToRegenerateError,
@@ -35,6 +36,10 @@ interface PreparedTurn {
 }
 
 export async function POST(request: Request) {
+  const authResult = await requireApiUser();
+  if (!authResult.ok) return authResult.response;
+  const userId = authResult.user.id;
+
   const bodyResult = await readJsonBody(request);
   if (!bodyResult.ok) return bodyResult.response;
 
@@ -59,7 +64,7 @@ export async function POST(request: Request) {
         );
       }
 
-      const regeneration = await prepareRegeneration(body.conversationId);
+      const regeneration = await prepareRegeneration(userId, body.conversationId);
       const lastUserMessage = regeneration.messages.at(-1);
       if (!lastUserMessage) {
         return jsonError(
@@ -94,11 +99,12 @@ export async function POST(request: Request) {
       }
 
       const saved = await persistUserMessage({
+        userId,
         conversationId: body.conversationId,
         message,
         researchMode: requestedResearchMode,
       });
-      const history = await getHistoryMessages(saved.conversationId);
+      const history = await getHistoryMessages(userId, saved.conversationId);
 
       prepared = {
         conversationId: saved.conversationId,
@@ -178,6 +184,7 @@ export async function POST(request: Request) {
         if (runAbort.signal.aborted) return;
 
         const saved = await saveAssistantMessage({
+          userId,
           conversationId: prepared.conversationId,
           content: result.content,
           researchMode: prepared.researchMode,

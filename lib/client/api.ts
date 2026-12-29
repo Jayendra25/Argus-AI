@@ -43,6 +43,13 @@ export async function toApiClientError(response: Response): Promise<ApiClientErr
     // Fall through to a status-based message.
   }
 
+  if (response.status === 401) {
+    return new ApiClientError(
+      "UNAUTHORIZED",
+      "Your session expired. Please sign in again.",
+      401,
+    );
+  }
   if (response.status === 404) {
     return new ApiClientError("NOT_FOUND", "That item no longer exists.", 404);
   }

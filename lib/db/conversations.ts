@@ -141,8 +141,20 @@ export function generateConversationTitle(message: string): string {
   return title.slice(0, MAX_TITLE_LENGTH);
 }
 
-export async function listConversations(): Promise<ConversationSummary[]> {
+function requireOwnerId(userId: string): string {
+  const normalized = userId.trim();
+  if (!normalized) {
+    throw new Error("Authenticated user ID is required.");
+  }
+  return normalized;
+}
+
+export async function listConversations(
+  userId: string,
+): Promise<ConversationSummary[]> {
+  const ownerId = requireOwnerId(userId);
   const rows = await prisma.conversation.findMany({
+    where: { userId: ownerId },
     orderBy: [{ updatedAt: "desc" }, { createdAt: "desc" }],
     take: 200,
     include: { _count: { select: { messages: true } } },
@@ -151,10 +163,12 @@ export async function listConversations(): Promise<ConversationSummary[]> {
 }
 
 export async function getConversationDetail(
+  userId: string,
   id: string,
 ): Promise<ConversationDetail | null> {
-  const row = await prisma.conversation.findUnique({
-    where: { id },
+  const ownerId = requireOwnerId(userId);
+  const row = await prisma.conversation.findFirst({
+    where: { id, userId: ownerId },
     include: {
       messages: { orderBy: { id: "asc" } },
       _count: { select: { messages: true } },
@@ -168,12 +182,17 @@ export async function getConversationDetail(
   };
 }
 
-export async function createConversation(input?: {
-  title?: string;
-  researchMode?: boolean;
-}): Promise<ConversationDetail> {
+export async function createConversation(
+  userId: string,
+  input?: {
+    title?: string;
+    researchMode?: boolean;
+  },
+): Promise<ConversationDetail> {
+  const ownerId = requireOwnerId(userId);
   const row = await prisma.conversation.create({
     data: {
+      userId: ownerId,
       title: input?.title ?? DEFAULT_CONVERSATION_TITLE,
       researchMode: input?.researchMode ?? false,
     },
@@ -183,44 +202,69 @@ export async function createConversation(input?: {
 }
 
 export async function renameConversation(
+  userId: string,
   id: string,
   title: string,
 ): Promise<ConversationSummary | null> {
-  const existing = await prisma.conversation.findUnique({ where: { id } });
-  if (!existing) return null;
-
-  const row = await prisma.conversation.update({
-    where: { id },
+  const ownerId = requireOwnerId(userId);
+  const updated = await prisma.conversation.updateMany({
+    where: { id, userId: ownerId },
     data: { title },
+  });
+  if (updated.count === 0) return null;
+
+  const row = await prisma.conversation.findFirst({
+    where: { id, userId: ownerId },
     include: { _count: { select: { messages: true } } },
   });
-  return toSummary(row, row._count.messages);
+  return row ? toSummary(row, row._count.messages) : null;
 }
 
-export async function deleteConversation(id: string): Promise<boolean> {
-  const result = await prisma.conversation.deleteMany({ where: { id } });
+export async function deleteConversation(
+  userId: string,
+  id: string,
+): Promise<boolean> {
+  const ownerId = requireOwnerId(userId);
+  const result = await prisma.conversation.deleteMany({
+    where: { id, userId: ownerId },
+  });
   return result.count > 0;
 }
 
 export async function clearConversation(
+  userId: string,
   id: string,
 ): Promise<ConversationDetail | null> {
-  const existing = await prisma.conversation.findUnique({ where: { id } });
-  if (!existing) return null;
-
-  await prisma.$transaction([
-    prisma.message.deleteMany({ where: { conversationId: id } }),
-    prisma.conversation.update({
-      where: { id },
+  const ownerId = requireOwnerId(userId);
+  return prisma.$transaction(async (tx) => {
+    const updated = await tx.conversation.updateMany({
+      where: { id, userId: ownerId },
       data: {
         title: DEFAULT_CONVERSATION_TITLE,
         researchMode: false,
         updatedAt: new Date(),
       },
-    }),
-  ]);
+    });
+    if (updated.count === 0) return null;
 
-  return getConversationDetail(id);
+    await tx.message.deleteMany({
+      where: { conversationId: id, conversation: { userId: ownerId } },
+    });
+
+    const row = await tx.conversation.findFirst({
+      where: { id, userId: ownerId },
+      include: {
+        messages: { orderBy: { id: "asc" } },
+        _count: { select: { messages: true } },
+      },
+    });
+    if (!row) return null;
+
+    return {
+      ...toSummary(row, row._count.messages),
+      messages: row.messages.map(toMessage),
+    };
+  });
 }
 
 /**
@@ -228,6 +272,7 @@ export async function clearConversation(
  * created together with the first message so abandoned drafts never hit the database.
  */
 export async function persistUserMessage(input: {
+  userId: string;
   conversationId?: string;
   message: string;
   researchMode: boolean;
@@ -237,29 +282,35 @@ export async function persistUserMessage(input: {
   userMessageId: number;
   isNewConversation: boolean;
 }> {
+  const ownerId = requireOwnerId(input.userId);
   const { message, researchMode } = input;
 
   if (input.conversationId) {
-    const existing = await prisma.conversation.findUnique({
-      where: { id: input.conversationId },
-      select: { id: true, title: true },
-    });
-    if (!existing) {
-      throw new ConversationNotFoundError();
-    }
+    const conversationId = input.conversationId;
+    return prisma.$transaction(async (tx) => {
+      const existing = await tx.conversation.findFirst({
+        where: { id: conversationId, userId: ownerId },
+        select: { id: true, title: true },
+      });
+      if (!existing) {
+        throw new ConversationNotFoundError();
+      }
 
-    // A cleared conversation gets a fresh title from its next first message.
-    const nextTitle =
-      existing.title === DEFAULT_CONVERSATION_TITLE
-        ? generateConversationTitle(message)
-        : existing.title;
+      // A cleared conversation gets a fresh title from its next first message.
+      const nextTitle =
+        existing.title === DEFAULT_CONVERSATION_TITLE
+          ? generateConversationTitle(message)
+          : existing.title;
 
-    const [, created] = await prisma.$transaction([
-      prisma.conversation.update({
-        where: { id: existing.id },
+      const updated = await tx.conversation.updateMany({
+        where: { id: existing.id, userId: ownerId },
         data: { title: nextTitle, researchMode, updatedAt: new Date() },
-      }),
-      prisma.message.create({
+      });
+      if (updated.count === 0) {
+        throw new ConversationNotFoundError();
+      }
+
+      const created = await tx.message.create({
         data: {
           conversationId: existing.id,
           role: "user",
@@ -267,20 +318,21 @@ export async function persistUserMessage(input: {
           researchMode,
         },
         select: { id: true },
-      }),
-    ]);
+      });
 
-    return {
-      conversationId: existing.id,
-      conversationTitle: nextTitle,
-      userMessageId: created.id,
-      isNewConversation: false,
-    };
+      return {
+        conversationId: existing.id,
+        conversationTitle: nextTitle,
+        userMessageId: created.id,
+        isNewConversation: false,
+      };
+    });
   }
 
   const title = generateConversationTitle(message);
   const created = await prisma.conversation.create({
     data: {
+      userId: ownerId,
       title,
       researchMode,
       messages: {
@@ -308,11 +360,13 @@ export async function persistUserMessage(input: {
  * token-budget trimming and role merging.
  */
 export async function getHistoryMessages(
+  userId: string,
   conversationId: string,
   take = 32,
 ): Promise<Array<{ role: MessageRole; content: string }>> {
+  const ownerId = requireOwnerId(userId);
   const rows = await prisma.message.findMany({
-    where: { conversationId },
+    where: { conversationId, conversation: { userId: ownerId } },
     orderBy: { id: "desc" },
     take,
     select: { role: true, content: true },
@@ -331,38 +385,50 @@ export class ConversationNotFoundError extends Error {
 }
 
 /** Load lightweight history for the agent and prepare a regeneration, if requested. */
-export async function prepareRegeneration(conversationId: string): Promise<{
+export async function prepareRegeneration(
+  userId: string,
+  conversationId: string,
+): Promise<{
   conversationTitle: string;
   researchMode: boolean;
   messages: Array<{ id: number; role: MessageRole; content: string }>;
 }> {
-  const conversation = await prisma.conversation.findUnique({
-    where: { id: conversationId },
-    include: { messages: { orderBy: { id: "asc" } } },
+  const ownerId = requireOwnerId(userId);
+  return prisma.$transaction(async (tx) => {
+    const conversation = await tx.conversation.findFirst({
+      where: { id: conversationId, userId: ownerId },
+      include: { messages: { orderBy: { id: "asc" } } },
+    });
+    if (!conversation) throw new ConversationNotFoundError();
+
+    const messages = conversation.messages.map((m) => ({
+      id: m.id,
+      role: (m.role === "assistant" ? "assistant" : "user") as MessageRole,
+      content: m.content,
+    }));
+
+    const last = messages.at(-1);
+    if (last?.role === "assistant") {
+      await tx.message.deleteMany({
+        where: {
+          id: last.id,
+          conversationId,
+          conversation: { userId: ownerId },
+        },
+      });
+      messages.pop();
+    }
+
+    if (messages.length === 0 || messages.at(-1)?.role !== "user") {
+      throw new NothingToRegenerateError();
+    }
+
+    return {
+      conversationTitle: conversation.title,
+      researchMode: conversation.researchMode,
+      messages,
+    };
   });
-  if (!conversation) throw new ConversationNotFoundError();
-
-  const messages = conversation.messages.map((m) => ({
-    id: m.id,
-    role: (m.role === "assistant" ? "assistant" : "user") as MessageRole,
-    content: m.content,
-  }));
-
-  const last = messages.at(-1);
-  if (last?.role === "assistant") {
-    await prisma.message.delete({ where: { id: last.id } });
-    messages.pop();
-  }
-
-  if (messages.length === 0 || messages.at(-1)?.role !== "user") {
-    throw new NothingToRegenerateError();
-  }
-
-  return {
-    conversationTitle: conversation.title,
-    researchMode: conversation.researchMode,
-    messages,
-  };
 }
 
 export class NothingToRegenerateError extends Error {
@@ -373,6 +439,7 @@ export class NothingToRegenerateError extends Error {
 }
 
 export async function saveAssistantMessage(input: {
+  userId: string;
   conversationId: string;
   content: string;
   researchMode: boolean;
@@ -380,11 +447,12 @@ export async function saveAssistantMessage(input: {
   /** Updated conversation title (only changes when a previously empty chat gets named). */
   conversationTitle?: string;
 }): Promise<{ message: ChatMessage; conversationTitle: string }> {
+  const ownerId = requireOwnerId(input.userId);
   const { conversationId, content, researchMode, sources } = input;
 
-  const [conversation, created] = await prisma.$transaction([
-    prisma.conversation.update({
-      where: { id: conversationId },
+  return prisma.$transaction(async (tx) => {
+    const updated = await tx.conversation.updateMany({
+      where: { id: conversationId, userId: ownerId },
       data: {
         researchMode,
         updatedAt: new Date(),
@@ -392,9 +460,20 @@ export async function saveAssistantMessage(input: {
           ? { title: input.conversationTitle }
           : {}),
       },
+    });
+    if (updated.count === 0) {
+      throw new ConversationNotFoundError();
+    }
+
+    const conversation = await tx.conversation.findFirst({
+      where: { id: conversationId, userId: ownerId },
       select: { title: true },
-    }),
-    prisma.message.create({
+    });
+    if (!conversation) {
+      throw new ConversationNotFoundError();
+    }
+
+    const created = await tx.message.create({
       data: {
         conversationId,
         role: "assistant",
@@ -402,11 +481,11 @@ export async function saveAssistantMessage(input: {
         researchMode,
         sources: serializeSources(sources),
       },
-    }),
-  ]);
+    });
 
-  return {
-    message: toMessage(created),
-    conversationTitle: conversation.title,
-  };
+    return {
+      message: toMessage(created),
+      conversationTitle: conversation.title,
+    };
+  });
 }

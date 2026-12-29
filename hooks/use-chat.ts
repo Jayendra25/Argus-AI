@@ -99,7 +99,25 @@ function syncUrl(conversationId: string | null): void {
 }
 
 function isRetryableCode(code: ApiErrorCode): boolean {
-  return !["NOT_FOUND", "AUTH_ERROR", "QUOTA_EXCEEDED", "ABORTED"].includes(code);
+  return !["UNAUTHORIZED", "NOT_FOUND", "AUTH_ERROR", "QUOTA_EXCEEDED", "ABORTED"].includes(code);
+}
+
+function redirectToLogin(): void {
+  if (typeof window === "undefined") return;
+  const current = `${window.location.pathname}${window.location.search}`;
+  const loginUrl = new URL("/login", window.location.origin);
+  if (current !== "/" && current.startsWith("/") && !current.startsWith("//")) {
+    loginUrl.searchParams.set("callbackUrl", current);
+  }
+  window.location.assign(loginUrl.toString());
+}
+
+function handleUnauthorized(error: unknown): boolean {
+  if (error instanceof ApiClientError && error.code === "UNAUTHORIZED") {
+    redirectToLogin();
+    return true;
+  }
+  return false;
 }
 
 const INTERRUPTED_MESSAGE =
@@ -183,6 +201,7 @@ export function useChat() {
         const list = await conversationsApi.list();
         setConversations(sortSummaries(list));
       } catch (error) {
+        if (handleUnauthorized(error)) return;
         if (!silent) {
           toast.error("Couldn't load conversation history", {
             description: getErrorMessage(error),
@@ -220,6 +239,7 @@ export function useChat() {
         upsertConversation(toSummary(detail));
       } catch (error) {
         if (seq !== loadSeqRef.current) return;
+        if (handleUnauthorized(error)) return;
         if (error instanceof ApiClientError && error.code === "NOT_FOUND") {
           loadedConversationRef.current = null;
           activeIdRef.current = null;
@@ -251,7 +271,8 @@ export function useChat() {
           setMessages(detail.messages);
         }
         return detail;
-      } catch {
+      } catch (error) {
+        handleUnauthorized(error);
         return null;
       }
     },
@@ -267,6 +288,7 @@ export function useChat() {
         const list = await conversationsApi.list();
         if (!cancelled) setConversations(sortSummaries(list));
       } catch (error) {
+        if (handleUnauthorized(error)) return;
         if (!cancelled) {
           toast.error("Couldn't load conversation history", {
             description: getErrorMessage(error),
@@ -383,6 +405,11 @@ export function useChat() {
         if (response && !response.ok) {
           // The request was rejected before streaming: nothing was persisted.
           const error = await toApiClientError(response);
+          if (handleUnauthorized(error)) {
+            setOptimisticUser(null);
+            setLive(null);
+            return;
+          }
           if (attempt.message) setDraftState(attempt.message);
           setStandaloneError({
             code: error.code,
@@ -715,6 +742,7 @@ export function useChat() {
         toast.success("Conversation renamed");
         return true;
       } catch (error) {
+        if (handleUnauthorized(error)) return false;
         toast.error("Couldn't rename conversation", {
           description: getErrorMessage(error),
         });
@@ -745,6 +773,7 @@ export function useChat() {
       toast.success("Conversation deleted");
       return true;
     } catch (error) {
+      if (handleUnauthorized(error)) return false;
       toast.error("Couldn't delete conversation", {
         description: getErrorMessage(error),
       });
@@ -766,6 +795,7 @@ export function useChat() {
       upsertConversation(toSummary(cleared));
       toast.success("Conversation cleared");
     } catch (error) {
+      if (handleUnauthorized(error)) return;
       toast.error("Couldn't clear conversation", {
         description: getErrorMessage(error),
       });

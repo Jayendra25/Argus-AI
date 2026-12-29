@@ -6,6 +6,7 @@ import { describeValidationError } from "./schemas";
 
 const STATUS_BY_CODE: Record<ApiErrorCode, number> = {
   INVALID_REQUEST: 400,
+  UNAUTHORIZED: 401,
   NOT_FOUND: 404,
   CONFIG_ERROR: 503,
   AUTH_ERROR: 502,

@@ -224,12 +224,16 @@ export function toUserFacingError(error: unknown): UserFacingError {
   };
 }
 
-/** Remove anything that looks like an API key before writing to server logs. */
+/** Remove anything that looks like an API key, OAuth secret, or DB URL before writing to logs. */
 export function sanitizeForLogs(input: string): string {
   let output = input;
   for (const secret of [
     process.env.GOOGLE_API_KEY,
     process.env.TAVILY_API_KEY,
+    process.env.GOOGLE_CLIENT_SECRET,
+    process.env.AUTH_SECRET,
+    process.env.NEXTAUTH_SECRET,
+    process.env.DATABASE_URL,
   ]) {
     if (secret && secret.length >= 8) {
       output = output.split(secret).join("[redacted]");
@@ -238,7 +242,8 @@ export function sanitizeForLogs(input: string): string {
   return output
     .replace(/AIza[0-9A-Za-z_-]{10,}/g, "[redacted-key]")
     .replace(/tvly-[0-9A-Za-z_-]{8,}/g, "[redacted-key]")
-    .replace(/([?&](?:key|api_key)=)[^&\s]+/gi, "$1[redacted]")
+    .replace(/postgres(?:ql)?:\/\/[^\s"'<>]+/gi, "[redacted-db-url]")
+    .replace(/([?&](?:key|api_key|client_secret|access_token|id_token)=)[^&\s]+/gi, "$1[redacted]")
     .slice(0, 600);
 }
 

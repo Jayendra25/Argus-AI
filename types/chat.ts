@@ -41,8 +41,16 @@ export interface ConversationDetail extends ConversationSummary {
   messages: ChatMessage[];
 }
 
+export interface UserProfile {
+  id: string;
+  name: string | null;
+  email: string | null;
+  image: string | null;
+}
+
 export type ApiErrorCode =
   | "INVALID_REQUEST"
+  | "UNAUTHORIZED"
   | "NOT_FOUND"
   | "CONFIG_ERROR"
   | "AUTH_ERROR"
